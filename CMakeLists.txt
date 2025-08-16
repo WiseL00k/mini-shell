@@ -1,0 +1,19 @@
+cmake_minimum_required(VERSION 3.16)
+project(mini_shell C)
+
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+
+add_executable(mini-shell
+src/main.c
+)
+
+
+# 编译选项：开启警告和调试信息
+if (MSVC)
+target_compile_options(mini-shell PRIVATE /W4)
+else()
+target_compile_options(mini-shell PRIVATE -Wall -Wextra -Werror -g)
+endif()
