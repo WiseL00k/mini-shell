@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <sys/wait.h>
 
 #define MAX_TOKENS 128
@@ -22,6 +23,120 @@ static int parse_line(char *line, char *argv[], int max_tokens)
     }
     argv[argc] = NULL;
     return argc;
+}
+
+int handle_redirection(char **argv)
+{
+    int i = 0;
+    while (argv[i] != NULL)
+    {
+        if (strcmp(argv[i], "<") == 0)
+        { // 输入重定向
+            if (argv[i + 1] == NULL)
+            {
+                fprintf(stderr, "syntax error: expected file after '<'\n");
+                return -1;
+            }
+            int fd = open(argv[i + 1], O_RDONLY);
+            if (fd < 0)
+            {
+                perror("open input file");
+                return -1;
+            }
+            dup2(fd, STDIN_FILENO);
+            close(fd);
+
+            // 删除 `<` 和 文件名
+            while (argv[i + 2] != NULL)
+            {
+                argv[i] = argv[i + 2];
+                i++;
+            }
+            argv[i] = NULL;
+            continue;
+        }
+        else if (strcmp(argv[i], ">") == 0)
+        { // 输出重定向（覆盖）
+            if (argv[i + 1] == NULL)
+            {
+                fprintf(stderr, "syntax error: expected file after '>'\n");
+                return -1;
+            }
+            int fd = open(argv[i + 1], O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (fd < 0)
+            {
+                perror("open output file");
+                return -1;
+            }
+            dup2(fd, STDOUT_FILENO);
+            close(fd);
+
+            while (argv[i + 2] != NULL)
+            {
+                argv[i] = argv[i + 2];
+                i++;
+            }
+            argv[i] = NULL;
+            continue;
+        }
+        else if (strcmp(argv[i], ">>") == 0)
+        { // 输出重定向（追加）
+            if (argv[i + 1] == NULL)
+            {
+                fprintf(stderr, "syntax error: expected file after '>>'\n");
+                return -1;
+            }
+            int fd = open(argv[i + 1], O_WRONLY | O_CREAT | O_APPEND, 0644);
+            if (fd < 0)
+            {
+                perror("open output file");
+                return -1;
+            }
+            dup2(fd, STDOUT_FILENO);
+            close(fd);
+
+            while (argv[i + 2] != NULL)
+            {
+                argv[i] = argv[i + 2];
+                i++;
+            }
+            argv[i] = NULL;
+            continue;
+        }
+        i++;
+    }
+    return 0;
+}
+
+void run_command(char *argv[])
+{
+    pid_t pid = fork();
+    if (pid < 0)
+    {
+        perror("fork failed");
+        return;
+    }
+    // 子进程
+    if (pid == 0)
+    {
+        // 处理重定向
+        if (handle_redirection(argv) == 0)
+        {
+            // 子进程执行命令
+            if (execvp(argv[0], argv) == -1)
+            {
+                perror("exec failed");
+                exit(EXIT_FAILURE);
+            }
+        }
+        exit(1); // 子进程退出
+    }
+    else
+    {
+        // 父进程等待子进程
+        int status;
+        waitpid(pid, &status, 0);
+    }
 }
 
 int main(void)
@@ -59,28 +174,6 @@ int main(void)
         }
 
         // 创建子进程执行外部命令
-        pid_t pid = fork();
-        if (pid < 0)
-        {
-            perror("fork");
-            continue;
-        }
-        if (pid == 0)
-        {
-            // 子进程：用 execvp 替换镜像
-            execvp(argv[0], argv);
-            // 如果返回，说明出错
-            perror("execvp");
-            _exit(127); // 按约定 127 表示命令未找到
-        }
-        else
-        {
-            // 父进程：等待子进程结束
-            int status = 0;
-            if (waitpid(pid, &status, 0) < 0)
-            {
-                perror("waitpid");
-            }
-        }
+        run_command(argv);
     }
 }
