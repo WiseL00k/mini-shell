@@ -20,6 +20,16 @@ typedef struct
     int append;           // 是否以追加模式输出
 } Command;
 
+// Ctrl+C handler
+void sigint_handler(int sig)
+{
+    if (sig == SIGINT)
+    {
+        printf("\nmini-shell> ");
+        fflush(stdout);
+    }
+}
+
 // 简单按空白切分命令行，返回 argv 风格数组（以 NULL 结尾）。
 // 注意：本实现不支持引号与转义，后续步骤再增强。
 // 解析字符串为命令链（含管道）
@@ -98,6 +108,9 @@ void execute_commands(Command cmds[], int n)
         }
         if (pid == 0)
         { // 子进程
+            // 子进程恢复默认SIGINT处理
+            signal(SIGINT, SIG_DFL);
+
             // 输入重定向
             if (cmds[i].infile)
             {
@@ -148,6 +161,7 @@ void execute_commands(Command cmds[], int n)
         }
         else
         {
+            signal(SIGINT, SIG_IGN); // 父进程临时忽略 SIGINT
             pids[i] = pid;
         }
     }
@@ -158,7 +172,19 @@ void execute_commands(Command cmds[], int n)
 
     // 等待所有子进程
     for (int i = 0; i < n; i++)
-        waitpid(pids[i], NULL, 0);
+    {
+        int status;
+        waitpid(pids[i], &status, 0);
+        // 正常退出
+        if (WIFEXITED(status))
+        {
+        }
+        // 被信号终止
+        else if (WIFSIGNALED(status))
+        {
+            printf("\n");
+        }
+    }
 }
 
 int main(void)
@@ -168,6 +194,8 @@ int main(void)
 
     while (1)
     {
+        // 安装信号处理函数
+        signal(SIGINT, sigint_handler);
         printf("mini-shell> ");
         if (!fgets(line, sizeof(line), stdin))
             break;
