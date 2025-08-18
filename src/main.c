@@ -30,14 +30,38 @@ void sigint_handler(int sig)
     }
 }
 
+void sigchld_handler(int sig)
+{
+    int status;
+    pid_t pid;
+    if (sig == SIGCHLD)
+    {
+        // 回收所有已结束的子进程
+        while ((pid = waitpid(-1, &status, WNOHANG)) > 0)
+        {
+            printf("\n[后台作业 %d 已结束]\nmini-shell> ", pid);
+            fflush(stdout);
+        }
+    }
+}
+
 // 简单按空白切分命令行，返回 argv 风格数组（以 NULL 结尾）。
 // 注意：本实现不支持引号与转义，后续步骤再增强。
 // 解析字符串为命令链（含管道）
-static int parse_command(char *line, Command cmds[])
+static int parse_command(char *line, Command cmds[], int *background)
 {
     int cmd_count = 0;
     char *saveptr1, *saveptr2;
     char *token, *arg;
+
+    *background = 0;
+    // 检查是否以 & 结尾
+    char *amp = strrchr(line, '&');
+    if (amp && amp[1] == '\n')
+    {
+        *background = 1;
+        *amp = '\0'; // 删除 &
+    }
 
     // 按 | 拆分管道
     token = strtok_r(line, "|", &saveptr1);
@@ -82,7 +106,7 @@ static int parse_command(char *line, Command cmds[])
 }
 
 // 执行命令链（含重定向 + 管道）
-void execute_commands(Command cmds[], int n)
+void execute_commands(Command cmds[], int n, int background)
 {
     int pipefd[2 * (n - 1)];
     pid_t pids[MAX_CMDS];
@@ -170,20 +194,28 @@ void execute_commands(Command cmds[], int n)
     for (int i = 0; i < 2 * (n - 1); i++)
         close(pipefd[i]);
 
-    // 等待所有子进程
-    for (int i = 0; i < n; i++)
+    if (!background)
     {
-        int status;
-        waitpid(pids[i], &status, 0);
-        // 正常退出
-        if (WIFEXITED(status))
+        // 等待所有子进程
+        for (int i = 0; i < n; i++)
         {
+            int status;
+            waitpid(pids[i], &status, 0);
+            // 正常退出
+            if (WIFEXITED(status))
+            {
+            }
+            // 被信号终止
+            else if (WIFSIGNALED(status))
+            {
+                printf("\n");
+            }
         }
-        // 被信号终止
-        else if (WIFSIGNALED(status))
-        {
-            printf("\n");
-        }
+    }
+    else
+    {
+        // 后台作业
+        printf("[后台作业 PID %d]\n", pids[0]);
     }
 }
 
@@ -196,16 +228,19 @@ int main(void)
     {
         // 安装信号处理函数
         signal(SIGINT, sigint_handler);
+        // 安装后台子进程回收器
+        signal(SIGCHLD, sigchld_handler);
         printf("mini-shell> ");
         if (!fgets(line, sizeof(line), stdin))
             break;
         if (strcmp(line, "exit\n") == 0)
             break;
 
-        int n = parse_command(line, cmds);
+        int background;
+        int n = parse_command(line, cmds, &background);
         if (n > 0)
         {
-            execute_commands(cmds, n);
+            execute_commands(cmds, n, background);
         }
     }
     return 0;
