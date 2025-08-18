@@ -7,7 +7,14 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 
 add_executable(mini-shell
-src/main.c
+    src/main.c
+    src/parser.c
+    src/executor.c
+)
+
+target_include_directories(mini-shell
+    PRIVATE
+    ${PROJECT_SOURCE_DIR}/inc  # 私有头文件，仅对 mini-shell 可见
 )
 
 
