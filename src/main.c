@@ -8,172 +8,177 @@
 #include <sys/wait.h>
 
 #define MAX_TOKENS 128
+#define MAX_ARGS 128
+#define MAX_CMDS 16
+
+// 命令结构体
+typedef struct
+{
+    char *argv[MAX_ARGS]; // 命令及参数
+    char *infile;         // 输入重定向文件
+    char *outfile;        // 输出重定向文件
+    int append;           // 是否以追加模式输出
+} Command;
 
 // 简单按空白切分命令行，返回 argv 风格数组（以 NULL 结尾）。
 // 注意：本实现不支持引号与转义，后续步骤再增强。
-static int parse_line(char *line, char *argv[], int max_tokens)
+// 解析字符串为命令链（含管道）
+static int parse_command(char *line, Command cmds[])
 {
-    int argc = 0;
-    char *saveptr = NULL;
-    for (char *tok = strtok_r(line, " \t\r\n", &saveptr);
-         tok != NULL && argc < max_tokens - 1;
-         tok = strtok_r(NULL, " \t\r\n", &saveptr))
+    int cmd_count = 0;
+    char *saveptr1, *saveptr2;
+    char *token, *arg;
+
+    // 按 | 拆分管道
+    token = strtok_r(line, "|", &saveptr1);
+    while (token && cmd_count < MAX_CMDS)
     {
-        argv[argc++] = tok;
-    }
-    argv[argc] = NULL;
-    return argc;
-}
+        Command *cmd = &cmds[cmd_count];
+        memset(cmd, 0, sizeof(Command));
 
-int handle_redirection(char **argv)
-{
-    int i = 0;
-    while (argv[i] != NULL)
-    {
-        if (strcmp(argv[i], "<") == 0)
-        { // 输入重定向
-            if (argv[i + 1] == NULL)
-            {
-                fprintf(stderr, "syntax error: expected file after '<'\n");
-                return -1;
-            }
-            int fd = open(argv[i + 1], O_RDONLY);
-            if (fd < 0)
-            {
-                perror("open input file");
-                return -1;
-            }
-            dup2(fd, STDIN_FILENO);
-            close(fd);
-
-            // 删除 `<` 和 文件名
-            while (argv[i + 2] != NULL)
-            {
-                argv[i] = argv[i + 2];
-                i++;
-            }
-            argv[i] = NULL;
-            continue;
-        }
-        else if (strcmp(argv[i], ">") == 0)
-        { // 输出重定向（覆盖）
-            if (argv[i + 1] == NULL)
-            {
-                fprintf(stderr, "syntax error: expected file after '>'\n");
-                return -1;
-            }
-            int fd = open(argv[i + 1], O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (fd < 0)
-            {
-                perror("open output file");
-                return -1;
-            }
-            dup2(fd, STDOUT_FILENO);
-            close(fd);
-
-            while (argv[i + 2] != NULL)
-            {
-                argv[i] = argv[i + 2];
-                i++;
-            }
-            argv[i] = NULL;
-            continue;
-        }
-        else if (strcmp(argv[i], ">>") == 0)
-        { // 输出重定向（追加）
-            if (argv[i + 1] == NULL)
-            {
-                fprintf(stderr, "syntax error: expected file after '>>'\n");
-                return -1;
-            }
-            int fd = open(argv[i + 1], O_WRONLY | O_CREAT | O_APPEND, 0644);
-            if (fd < 0)
-            {
-                perror("open output file");
-                return -1;
-            }
-            dup2(fd, STDOUT_FILENO);
-            close(fd);
-
-            while (argv[i + 2] != NULL)
-            {
-                argv[i] = argv[i + 2];
-                i++;
-            }
-            argv[i] = NULL;
-            continue;
-        }
-        i++;
-    }
-    return 0;
-}
-
-void run_command(char *argv[])
-{
-    pid_t pid = fork();
-    if (pid < 0)
-    {
-        perror("fork failed");
-        return;
-    }
-    // 子进程
-    if (pid == 0)
-    {
-        // 处理重定向
-        if (handle_redirection(argv) == 0)
+        int argc = 0;
+        arg = strtok_r(token, " \t\n", &saveptr2);
+        while (arg && argc < MAX_ARGS - 1)
         {
-            // 子进程执行命令
-            if (execvp(argv[0], argv) == -1)
+            if (strcmp(arg, "<") == 0)
             {
-                perror("exec failed");
-                exit(EXIT_FAILURE);
+                arg = strtok_r(NULL, " \t\n", &saveptr2);
+                cmd->infile = arg;
             }
+            else if (strcmp(arg, ">") == 0)
+            {
+                arg = strtok_r(NULL, " \t\n", &saveptr2);
+                cmd->outfile = arg;
+                cmd->append = 0;
+            }
+            else if (strcmp(arg, ">>") == 0)
+            {
+                arg = strtok_r(NULL, " \t\n", &saveptr2);
+                cmd->outfile = arg;
+                cmd->append = 1;
+            }
+            else
+            {
+                cmd->argv[argc++] = arg;
+            }
+            arg = strtok_r(NULL, " \t\n", &saveptr2);
         }
-        exit(1); // 子进程退出
+        cmd->argv[argc] = NULL;
+
+        cmd_count++;
+        token = strtok_r(NULL, "|", &saveptr1);
     }
-    else
+    return cmd_count;
+}
+
+// 执行命令链（含重定向 + 管道）
+void execute_commands(Command cmds[], int n)
+{
+    int pipefd[2 * (n - 1)];
+    pid_t pids[MAX_CMDS];
+
+    // 建立所需的所有管道
+    for (int i = 0; i < n - 1; i++)
     {
-        // 父进程等待子进程
-        int status;
-        waitpid(pid, &status, 0);
+        if (pipe(pipefd + i * 2) < 0)
+        {
+            perror("pipe");
+            exit(1);
+        }
     }
+
+    // 遍历每个命令并 fork
+    for (int i = 0; i < n; i++)
+    {
+        pid_t pid = fork();
+        if (pid < 0)
+        {
+            perror("fork");
+            exit(1);
+        }
+        if (pid == 0)
+        { // 子进程
+            // 输入重定向
+            if (cmds[i].infile)
+            {
+                int fd = open(cmds[i].infile, O_RDONLY);
+                if (fd < 0)
+                {
+                    perror("open infile");
+                    exit(1);
+                }
+                dup2(fd, STDIN_FILENO);
+                close(fd);
+            }
+            // 输出重定向
+            if (cmds[i].outfile)
+            {
+                int fd;
+                if (cmds[i].append)
+                    fd = open(cmds[i].outfile, O_WRONLY | O_CREAT | O_APPEND, 0644);
+                else
+                    fd = open(cmds[i].outfile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                if (fd < 0)
+                {
+                    perror("open outfile");
+                    exit(1);
+                }
+                dup2(fd, STDOUT_FILENO);
+                close(fd);
+            }
+
+            // 管道输入
+            if (i > 0)
+            {
+                dup2(pipefd[(i - 1) * 2], STDIN_FILENO);
+            }
+            // 管道输出
+            if (i < n - 1)
+            {
+                dup2(pipefd[i * 2 + 1], STDOUT_FILENO);
+            }
+
+            // 关闭所有 pipe fd
+            for (int j = 0; j < 2 * (n - 1); j++)
+                close(pipefd[j]);
+
+            execvp(cmds[i].argv[0], cmds[i].argv);
+            perror("execvp");
+            exit(1);
+        }
+        else
+        {
+            pids[i] = pid;
+        }
+    }
+
+    // 父进程关闭所有 pipe
+    for (int i = 0; i < 2 * (n - 1); i++)
+        close(pipefd[i]);
+
+    // 等待所有子进程
+    for (int i = 0; i < n; i++)
+        waitpid(pids[i], NULL, 0);
 }
 
 int main(void)
 {
-    char *line = NULL; // getline 会分配/扩容
-    size_t cap = 0;    // 缓冲区容量（由 getline 管理）
+    char line[1024];
+    Command cmds[MAX_CMDS];
 
     while (1)
     {
-        // 打印提示符
         printf("mini-shell> ");
-        fflush(stdout);
-
-        // 读取一行；Ctrl+D(EOF) 返回 -1
-        ssize_t nread = getline(&line, &cap, stdin);
-        if (nread < 0)
-        {
-            // EOF 或错误：直接退出
-            putchar('\n');
+        if (!fgets(line, sizeof(line), stdin))
             break;
-        }
-
-        // 解析参数
-        char *argv[MAX_TOKENS];
-        int argc = parse_line(line, argv, MAX_TOKENS);
-        if (argc == 0)
-        {
-            continue; // 空行
-        }
-
-        // 内建：exit（简化处理）
-        if (strcmp(argv[0], "exit") == 0)
-        {
+        if (strcmp(line, "exit\n") == 0)
             break;
-        }
 
-        // 创建子进程执行外部命令
-        run_command(argv);
+        int n = parse_command(line, cmds);
+        if (n > 0)
+        {
+            execute_commands(cmds, n);
+        }
     }
+    return 0;
 }
