@@ -18,6 +18,12 @@
 | 4    | 高级输入输出与管道：多重管道组合、文件描述符灵活管理、标准错误重定向 `2>`/`&>`、命名管道（FIFO） | dup2(), mkfifo(), STDERR_FILENO, 动态管道数组                |
 | 5    | 脚本与环境扩展：执行 shell 脚本、变量替换 `$HOME` 等、子 shell `(cd /tmp; ls)` | 文件解析、字符串解析、子进程环境隔离、fork/execvp、环境变量管理 |
 
+## 依赖
+
+```bash
+sudo apt install libreadline-dev
+```
+
 ## 构建与运行
 
 ```bash
