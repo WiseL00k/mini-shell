@@ -15,7 +15,7 @@ int parse_command(char *line, Command cmds[], int *background)
     *background = 0;
     // 检查是否以 & 结尾
     char *amp = strrchr(line, '&');
-    if (amp)
+    if (amp && *(amp + 1) == '\0')
     {
         *background = 1;
         *amp = '\0'; // 删除 &
