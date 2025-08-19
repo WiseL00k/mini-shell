@@ -5,13 +5,10 @@ project(mini_shell C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
+aux_source_directory(${PROJECT_SOURCE_DIR}/src SOURCE)
 
 add_executable(mini-shell
-    src/main.c
-    src/parser.c
-    src/executor.c
-    src/utils.c
-    src/history.c
+    ${SOURCE}
 )
 
 target_include_directories(mini-shell
