@@ -10,6 +10,8 @@ add_executable(mini-shell
     src/main.c
     src/parser.c
     src/executor.c
+    src/utils.c
+    src/history.c
 )
 
 target_include_directories(mini-shell
@@ -17,6 +19,9 @@ target_include_directories(mini-shell
     ${PROJECT_SOURCE_DIR}/inc  # 私有头文件，仅对 mini-shell 可见
 )
 
+# 链接 readline
+find_library(READLINE_LIB readline ncurses)
+target_link_libraries(mini-shell ${READLINE_LIB})
 
 # 编译选项：开启警告和调试信息
 if (MSVC)
